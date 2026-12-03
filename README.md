@@ -30,7 +30,7 @@ claimed to exist yet.
 
 ---
 
-## What is this? — 🧰 Tech Stack Badges & Full Architecture Tech Stack
+## What is this about? — 🧰 Tech Stack Badges & Full Architecture Tech Stack
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![stdlib](https://img.shields.io/badge/stdlib-only-2ea44f)
@@ -363,6 +363,39 @@ python -m pytest -q
 # 66 passed
 ```
 
+## How does this work? — step by step
+
+The same pipeline every run, in order:
+
+1. **📥 Load** — `main.py` builds the 1683-record `DIVISIONS` registry
+   at import: 1496 inherited divisions verbatim plus the 187 new
+   Q187x9 wave divisions, every record the identical shape.
+2. **🗂️ Index** — five dict indexes (`BY_ID`, `BY_NAME`, `BY_CODENAME`,
+   `BY_LANE`, keyword index) are built once, so any later lookup is a
+   single dict hit.
+3. **🧭 Route** — a query (id, name, codename or keyword) resolves
+   through the indexes in O(1); a miss returns `None`, never a scan.
+4. **⚙️ Score** — the generic `division_model()` scores any division
+   deterministically (sha256-seeded, 0–100, STRONG / STEADY /
+   DEVELOPING); `lane_model()` aggregates a whole lane.
+5. **🔁 Cycle** — `q187_cycle()` scores all 1683 divisions in id order
+   and signs the pass with a sha256 receipt — the same receipt on
+   every run.
+6. **🧠 SIx Core** — the 5-state Neural Core walks the cycle
+   (LISTENING → THINKING → RESPONDING → LEARNING), appends the receipt
+   to the hash-chained audit ledger, and the 14 HOLD gates block
+   gated actions by construction.
+7. **🏛️ Council** — the Argon 4 DECIDER grades the cycle
+   MAP → MODEL → STRESS → DECIDE, tighten-only: it can lower the
+   verdict or add required actions, never loosen it, and signs a
+   sha256 trace.
+8. **✅ Prove** — `run_checks()` re-asserts the whole contract
+   (3440 checks) and the pytest suite re-checks it from outside
+   (66 tests): counts, identity with every earlier registry,
+   uniqueness, gates, ledger, decider.
+
+---
+
 ## Commands
 
 ```bash
@@ -659,6 +692,55 @@ flowchart TD
     as 87 merged + 1596 planned — never blurred.
 
 ---
+
+## Who is this for? — 🎯
+
+- **Darion Kellar** — the fleet owner: one place to see, count, score
+  and route all 87 live quantum repos plus the 1596-repo build roadmap.
+- **Future builders of the planned repos** — every planned division
+  already has an id, codename, lane and purpose, so a repo can be
+  picked up and built in wave order without re-planning.
+- **Reviewers and auditors** — anyone who wants to verify a claim in
+  this README can re-run `python main.py checks` and the test suite
+  and watch the code re-prove it.
+- **Contributors and collaborators** — one file, one record shape,
+  one router: the whole system can be learned from `main.py` in one
+  sitting.
+
+## Who is this against? — ⚔️
+
+Not a person — a set of failure modes this design fights by
+construction:
+
+- **🧩 Registry drift** — inherited divisions are asserted identical
+  to every earlier engine's registry, so history cannot
+  silently change.
+- **👯 Duplicate or colliding repos** — hard checks reject duplicate
+  names and codenames across all 1683 divisions.
+- **📢 Oversold plans** — planned divisions are labelled `planned`
+  everywhere; the counts are always stated as 87 merged + 1596
+  planned, never blurred into "repos built".
+- **🔓 Loosened safety verdicts** — the DECIDER is tighten-only and
+  the SIx HOLD gates force HOLD; no prompt or parameter can sweeten
+  a verdict.
+- **📦 Dependency rot** — zero runtime dependencies: nothing to
+  install, break, or supply-chain.
+- **🧾 Unverifiable claims** — every headline number (counts,
+  receipt, latency) is measured by the shipped code and re-provable
+  on demand.
+
+## Where to install this? — 📍
+
+- **Any machine with Python 3.12+** — a laptop, a desktop, a small
+  server, or a Raspberry Pi-class board; Linux, macOS or Windows.
+- **Any ordinary working directory** — `git clone` it next to your
+  other projects; no admin rights, no system changes, nothing
+  installed globally.
+- **Inside Docker** — the slim `python:3.12-slim` image runs it in a
+  frozen container (see Step 8 below).
+- **In CI** — the same `ci.yml` smoke run works on any GitHub Actions
+  runner; the engine itself needs no network, no GPU and no quantum
+  hardware anywhere it runs.
 
 ## How to install this? — Step by step
 
