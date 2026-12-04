@@ -2558,3 +2558,60 @@ def test_council_full_picture():
 def test_run_checks_all_pass():
     passed, total = m.run_checks()
     assert passed == total
+
+
+# --- Gemini live door (wired into the Argon DECIDER) ---------------------------
+
+def test_gemini_door_registry_and_status(monkeypatch):
+    assert m.GEMINI_DOOR["provider"] == "google-gemini"
+    assert m.GEMINI_DOOR["endpoint"] == \
+        "https://generativelanguage.googleapis.com/v1beta"
+    assert m.GEMINI_DOOR["default_model"] == "gemini-2.5-flash"
+    assert m.GEMINI_DOOR["status"] == "live-capable, key-gated"
+    assert m.GEMINI_DOOR["verified_live"] is False
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    status = m.gemini_door_status()
+    assert status["key_present"] is False
+    assert status["state"].startswith("OFF")
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-value-not-a-real-key")
+    assert m.gemini_door_status()["key_present"] is True
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-fixture-model")
+    assert m.gemini_door_status()["model"] == "gemini-fixture-model"
+
+
+def test_gemini_door_no_key_off_zero_network(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("urlopen must not be called with no key")
+
+    monkeypatch.setattr(m.urllib.request, "urlopen", _boom)
+    out = m.gemini_live_decide()
+    assert out["state"] == "OFF"
+    assert out["network_attempts"] == 0
+    assert out["live_call_made"] is False
+    assert out["text"] is None
+    assert out["final_verdict"] == out["base_verdict"] == \
+        m.argon_decide()["verdict"]
+
+
+def test_gemini_door_mocked_parser_and_tighten_only(monkeypatch):
+    probe = m._gemini_door_mock_probe()
+    assert probe["mocked"] is True
+    assert probe["text"] == "mocked gemini reply: PROCEED"
+    assert probe["live_call_made"] is True
+    assert probe["ledger_verified"] is True
+    assert len(probe["response_sha256"]) == 64
+    # A mocked PROCEED reply can never loosen an SIx HOLD.
+    assert probe["hold_final_verdict"] == "HOLD"
+    assert m._gemini_door_parse({"candidates": []}) is None
+    assert m._gemini_candidate_verdict("all good: PROCEED") == "PROCEED"
+    assert m._gemini_candidate_verdict("unclear reply") == "CAUTION"
+
+
+def test_gemini_door_key_never_leaks(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-value-not-a-real-key")
+    out = m._gemini_door_mock_probe()
+    assert "fixture-value-not-a-real-key" not in m.json.dumps(out)
+    assert "probe-dummy-not-a-real-key" not in m.json.dumps(out)
+    assert "fixture-value-not-a-real-key" not in m.demo_text()

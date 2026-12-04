@@ -20,6 +20,7 @@ import os
 import statistics
 import sys
 import time
+import urllib.request
 
 PROJECT = "Q187x9"
 OWNER = "Darion Kellar"
@@ -2364,6 +2365,212 @@ def render_council():
 # Demo
 # --------------------------------------------------------------------------
 
+
+# --------------------------------------------------------------------------
+# GEMINI LIVE DOOR — the live generateContent provider wired INTO the
+# Argon DECIDER seat above (the family's single decider; there is NO
+# parallel second Gemini feature). Stdlib urllib only. The key is read
+# from the environment at call time only (name only in code, output and
+# receipts); with NO key the door is OFF and makes ZERO network
+# attempts. A live reply is ADVISORY only: the final verdict is
+# tighten_verdict(argon_decide() verdict, candidate), so a Gemini
+# reply can never loosen the decider verdict or an SIx HOLD gate.
+# Receipts carry hashes only — never the key, never the prompt text.
+# Status: live-capable, key-gated / NOT verified-live (the parser is
+# tested with MOCKED responses only, labelled mocked wherever used).
+# --------------------------------------------------------------------------
+
+GEMINI_DOOR = {
+    "provider": "google-gemini",
+    "name": "Gemini (Google Generative Language API)",
+    "endpoint": "https://generativelanguage.googleapis.com/v1beta",
+    "secret_name": "GEMINI_API_KEY",
+    "model_env": "GEMINI_MODEL",
+    "default_model": "gemini-2.5-flash",
+    "status": "live-capable, key-gated",
+    "verified_live": False,
+    "note": "Real call code wired into argon_decide(); parser tested "
+            "with MOCKED responses only. NOT verified-live: no real "
+            "key was available to this build.",
+}
+
+
+def _gemini_door_key():
+    """Key value, read from the environment at call time only.
+    Never stored, printed or logged anywhere in this engine."""
+    return os.environ.get(GEMINI_DOOR["secret_name"])
+
+
+def _gemini_door_model():
+    return (os.environ.get(GEMINI_DOOR["model_env"])
+            or GEMINI_DOOR["default_model"])
+
+
+def gemini_door_status():
+    """Door status. Key presence only; the value is never read out."""
+    present = bool(_gemini_door_key())
+    return {"provider": GEMINI_DOOR["provider"],
+            "name": GEMINI_DOOR["name"],
+            "endpoint": GEMINI_DOOR["endpoint"],
+            "model": _gemini_door_model(),
+            "secret_name": GEMINI_DOOR["secret_name"],
+            "key_present": present,
+            "status": GEMINI_DOOR["status"],
+            "verified_live": GEMINI_DOOR["verified_live"],
+            "state": ("READY -- key present (a live call is NOT yet "
+                      "verified)" if present else
+                      "OFF -- no key in environment; zero network "
+                      "attempts")}
+
+
+def _gemini_door_parse(payload):
+    """Extract the text from a generateContent response payload.
+    Returns None when the payload carries no text part."""
+    try:
+        parts = payload["candidates"][0]["content"]["parts"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    texts = [p["text"] for p in parts
+             if isinstance(p, dict) and "text" in p]
+    return "".join(texts) if texts else None
+
+
+def _gemini_candidate_verdict(text):
+    """Map an advisory Gemini reply onto a verdict candidate: the
+    most restrictive verdict word the reply names, else CAUTION
+    (an unparseable advisory reply never loosens anything)."""
+    if not text:
+        return "CAUTION"
+    upper = text.upper()
+    for verdict in ("HOLD", "CAUTION", "PROCEED"):
+        if verdict in upper:
+            return verdict
+    return "CAUTION"
+
+
+def gemini_live_decide(prompt=None, cycle=None, stakes="final",
+                       gated_actions=(), ledger=None):
+    """One DECIDER cycle with the live Gemini door wired in.
+
+    The base verdict ALWAYS comes from argon_decide() (the family's
+    single decider). No key -> door OFF, ZERO network attempts, final
+    verdict is the base verdict unchanged. Key present -> one real
+    generateContent call; its reply only supplies a tighten-only
+    candidate via tighten_verdict(), so the final verdict can never
+    be looser than the base verdict. A network/API failure is
+    reported as ERROR, never replaced with invented text. When a
+    ledger is given, only request/response hashes are stamped.
+    """
+    decision = argon_decide(cycle, stakes=stakes,
+                            gated_actions=gated_actions)
+    base_verdict = decision["verdict"]
+    base = {"provider": GEMINI_DOOR["provider"],
+            "endpoint": GEMINI_DOOR["endpoint"],
+            "model": _gemini_door_model(),
+            "secret_name": GEMINI_DOOR["secret_name"],
+            "status": GEMINI_DOOR["status"],
+            "verified_live": GEMINI_DOOR["verified_live"],
+            "base_verdict": base_verdict,
+            "trace_hash": decision["trace_hash"]}
+    key = _gemini_door_key()
+    if not key:
+        return {**base, "state": "OFF", "key_present": False,
+                "network_attempts": 0, "live_call_made": False,
+                "text": None, "final_verdict": base_verdict}
+    if prompt is None:
+        prompt = ("Council DECIDER advisory for a quantum-engine "
+                  "cycle: base verdict " + base_verdict + ". Reply "
+                  "with one verdict word: PROCEED, CAUTION or HOLD.")
+    url = (GEMINI_DOOR["endpoint"] + "/models/" + base["model"]
+           + ":generateContent?key=" + key)
+    body = json.dumps(
+        {"contents": [{"parts": [{"text": prompt}]}]}).encode()
+    req = urllib.request.Request(
+        url, data=body, method="POST",
+        headers={"Content-Type": "application/json"})
+    request_hash = hashlib.sha256(prompt.encode()).hexdigest()
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:  # failure is reported, never faked over
+        return {**base, "state": "ERROR", "key_present": True,
+                "network_attempts": 1, "live_call_made": False,
+                "text": None, "error": type(exc).__name__,
+                "request_sha256": request_hash,
+                "final_verdict": base_verdict}
+    text = _gemini_door_parse(payload)
+    candidate = _gemini_candidate_verdict(text)
+    result = {**base,
+              "state": ("LIVE_RESPONSE" if text is not None
+                        else "EMPTY_RESPONSE"),
+              "key_present": True, "network_attempts": 1,
+              "live_call_made": True, "text": text,
+              "candidate_verdict": candidate,
+              "request_sha256": request_hash,
+              "response_sha256": hashlib.sha256(
+                  (text or "").encode()).hexdigest(),
+              "final_verdict": tighten_verdict(base_verdict,
+                                                candidate)}
+    if ledger is not None:
+        entry = ledger.append_entry({
+            "kind": "gemini_decider_call",
+            "provider": base["provider"], "model": base["model"],
+            "request_sha256": request_hash,
+            "response_sha256": result["response_sha256"],
+            "live_call_made": True})
+        result["ledger_index"] = entry["index"]
+        result["ledger_hash"] = entry["hash"]
+    return result
+
+
+class _MockGeminiDoorResponse:
+    """Test double for a urllib response -- MOCKED, never real."""
+
+    def __init__(self, payload):
+        self._body = json.dumps(payload).encode()
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _gemini_door_mock_probe():
+    """Parser + tighten-only probe over a MOCKED urlopen. Labelled
+    mocked: the canned payload is a test double, NOT a model
+    response, and the probe key is a dummy string, NOT a real key.
+    Restores the environment and urlopen no matter what happens."""
+    canned = {"candidates": [{"content": {"parts": [
+        {"text": "mocked gemini reply: PROCEED"}]}}]}
+    name = GEMINI_DOOR["secret_name"]
+    saved_key = os.environ.get(name)
+    saved_open = urllib.request.urlopen
+    ledger = AuditLedger()
+    os.environ[name] = "probe-dummy-not-a-real-key"
+    urllib.request.urlopen = (
+        lambda req, timeout=None: _MockGeminiDoorResponse(canned))
+    try:
+        out = gemini_live_decide("probe prompt", ledger=ledger)
+        held = gemini_live_decide(
+            "probe prompt", gated_actions=("live_quantum_hardware",))
+    finally:
+        urllib.request.urlopen = saved_open
+        if saved_key is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = saved_key
+    return {"mocked": True, "text": out["text"],
+            "live_call_made": out["live_call_made"],
+            "ledger_verified": ledger.verify(),
+            "request_sha256": out.get("request_sha256"),
+            "response_sha256": out.get("response_sha256"),
+            "final_verdict": out["final_verdict"],
+            "hold_final_verdict": held["final_verdict"]}
+
 def demo_text():
     lines = ["Q187X9 — 87 quantum repos merged + 1596 more to create: 1683 divisions, one engine.",
              "Zero network latency — local in-memory core, measured microsecond lookups.",
@@ -2578,6 +2785,39 @@ def run_checks():
           and council["six_core"]["hold_gates"] == 14
           and council["trace_hash"] == dec1["trace_hash"])
 
+    # Gemini live door checks (wired into the Argon DECIDER above)
+    check("gemini door registry: provider, endpoint, default model",
+          GEMINI_DOOR["provider"] == "google-gemini"
+          and GEMINI_DOOR["endpoint"]
+          == "https://generativelanguage.googleapis.com/v1beta"
+          and GEMINI_DOOR["default_model"] == "gemini-2.5-flash")
+    check("gemini door status label live-capable key-gated, not verified",
+          GEMINI_DOOR["status"] == "live-capable, key-gated"
+          and GEMINI_DOOR["verified_live"] is False
+          and GEMINI_DOOR["secret_name"] == "GEMINI_API_KEY")
+    _door_saved_key = os.environ.pop("GEMINI_API_KEY", None)
+    try:
+        _door_off = gemini_live_decide()
+        _door_status_off = gemini_door_status()
+    finally:
+        if _door_saved_key is not None:
+            os.environ["GEMINI_API_KEY"] = _door_saved_key
+    check("gemini door no-key state OFF, zero network, base verdict kept",
+          _door_off["state"] == "OFF"
+          and _door_off["network_attempts"] == 0
+          and _door_off["live_call_made"] is False
+          and _door_off["text"] is None
+          and _door_off["final_verdict"] == _door_off["base_verdict"]
+          and _door_status_off["key_present"] is False)
+    _door_probe = _gemini_door_mock_probe()
+    check("gemini door mocked parser, hashes-only receipt, ledger verifies",
+          _door_probe["mocked"] is True
+          and _door_probe["text"] == "mocked gemini reply: PROCEED"
+          and _door_probe["live_call_made"] is True
+          and _door_probe["ledger_verified"] is True
+          and len(_door_probe["response_sha256"]) == 64)
+    check("gemini door can never loosen an SIx HOLD",
+          _door_probe["hold_final_verdict"] == "HOLD")
     # Division checks — exactly 2 per division = 3366
     for div in DIVISIONS:
         check(f"division {div['id']:03d} {div['codename']} shape complete",
@@ -2627,6 +2867,8 @@ def main(argv=None):
     sub.add_parser("argon")
     sub.add_parser("decider")
     sub.add_parser("checks")
+    gem_p = sub.add_parser("gemini")
+    gem_p.add_argument("text", nargs="*")
     sub.add_parser("demo")
     args = parser.parse_args(argv)
 
@@ -2661,6 +2903,12 @@ def main(argv=None):
         print(render_council())
     elif args.command in ("argon", "decider"):
         print(render_argon())
+    elif args.command == "gemini":
+        if args.text:
+            print(json.dumps(gemini_live_decide(
+                " ".join(args.text)), indent=2))
+        else:
+            print(json.dumps(gemini_door_status(), indent=2))
     elif args.command == "checks":
         passed, total = run_checks()
         return 0 if passed == total else 1

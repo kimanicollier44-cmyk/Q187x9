@@ -911,3 +911,21 @@ All measured on the shipped code, re-runnable on demand:
   after the first Docker Publish run lands.
 
 By Darion Kellar.
+
+
+## Gemini live door (DECIDER seat)
+
+The Argon DECIDER seat now carries a **live Gemini door**, wired into
+the existing single decider (`argon_decide()`) — there is no parallel
+second Gemini feature. With a `GEMINI_API_KEY` present in the
+environment (name only; the value is read at call time only and never
+printed, logged or committed), `gemini_live_decide()` makes one real
+`generateContent` call (stdlib urllib, model `gemini-2.5-flash` by
+default, `GEMINI_MODEL` overrides) and folds the reply in
+**tighten-only**: a Gemini reply can never loosen the decider verdict
+or an SIx HOLD gate. With **no key the door is OFF and makes zero
+network attempts**. Receipts carry request/response hashes only.
+
+Status: **live-capable, key-gated / NOT verified-live** — the response
+parser is tested with mocked responses only. Try it with
+`python main.py gemini` (status, or pass prompt text for one call).
